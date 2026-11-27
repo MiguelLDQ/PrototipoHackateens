@@ -43,6 +43,9 @@
   nav .item.ativa{background:var(--azul);color:#fff}
   [hidden]{display:none!important}
   .peso{font-size:2.4rem;font-weight:600;text-align:center;margin-bottom:12px}
+  #conexao{font-weight:600}
+  #conexao.on{color:var(--ok)}
+  #conexao.off{color:var(--bad)}
 </style>
 </head>
 <body>
@@ -55,7 +58,8 @@
 <main>
   <button class="abrir" id="abrir">Menu</button>
   <h1>Canais Vivos</h1>
-  <p class="sub">Monitoramento de esgoto e redes de resíduos. Protótipo para comunidade rural. Demonstração com dados simulados.</p>
+  <p class="sub">Monitoramento de esgoto e redes de resíduos. Protótipo para comunidade rural. Demonstração com dados simulados.
+    Sincronização: <span id="conexao" class="off">conectando…</span></p>
   <section class="grid" id="inicio"></section>
   <section class="grid" id="teste" hidden></section>
   <ul id="log"></ul>
@@ -72,7 +76,17 @@
 <script>
   const nomes = ["Canal Norte", "Canal Centro", "Canal Sul"];
   const $ = id => document.getElementById(id);
-  let atual = null, audio = null, sirene = null;
+
+  // ===== SINCRONIZAÇÃO ENTRE APARELHOS =====
+  // TROQUE por um nome longo e só seu (quem souber o nome acessa o canal)
+  const TOPICO = "canais-vivos-troque-este-nome-9f3k2x";
+  const URL_TOPICO = "https://ntfy.sh/" + TOPICO;
+  const MEU_ID = Math.random().toString(36).slice(2);
+
+  // Estado compartilhado
+  const cargas = nomes.map(() => 0);
+  let atual = null, solta = false;
+  let audio = null, sirene = null;
 
   $("inicio").innerHTML = nomes.map((nome, i) => `
     <article class="canal" id="c${i}">
@@ -96,18 +110,32 @@
       <button class="solta" onclick="disparar(${i}, true)">Simular rede solta</button>
     </article>`).join("");
 
-  function valores(i, perigo, solta) {
+  $("teste").innerHTML = nomes.map((nome, i) => `
+    <article class="canal" id="a${i}">
+      <div class="topo"><h3>${nome}</h3><span class="status">NORMAL</span></div>
+      <div class="peso">0,0 kg</div>
+      <button onclick="somar(${i})">Adicionar 0,5 kg</button>
+    </article>`).join("");
+
+  function valores(i, perigo, soltaRede) {
     const c = $("c" + i);
     c.querySelector(".temp").textContent = (23.5 + Math.random()).toFixed(1) + " °C";
     c.querySelector(".turb").textContent = (perigo ? 180 : Math.round(30 + Math.random() * 10)) + " NTU";
     c.querySelector(".tds").textContent = (perigo ? 610 : Math.round(300 + Math.random() * 40)) + " ppm";
-    c.querySelector(".engate").textContent = solta ? "Solto" : "Preso";
+    c.querySelector(".engate").textContent = soltaRede ? "Solto" : "Preso";
     c.querySelector(".sir").textContent = perigo ? "Ligada" : "Desligada";
     c.querySelector(".led").textContent = perigo ? "Aceso" : "Apagado";
     c.querySelector(".ph").textContent = (perigo ? 5.4 : 6.8 + Math.random() * 0.4).toFixed(1);
     c.querySelector(".nivel").textContent = (perigo ? 82 : Math.round(40 + Math.random() * 5)) + "%";
-    c.querySelector(".carga").textContent = (solta ? 0 : perigo ? Math.max(cargas[i], 2.4) : cargas[i]).toFixed(1) + " kg";
+    c.querySelector(".carga").textContent = (soltaRede ? 0 : perigo ? Math.max(cargas[i], 2.4) : cargas[i]).toFixed(1) + " kg";
     mostrarCarga(i, perigo);
+  }
+
+  function mostrarCarga(i, perigo) {
+    const a = $("a" + i);
+    a.querySelector(".peso").textContent = $("c" + i).querySelector(".carga").textContent.replace(".", ",");
+    a.classList.toggle("perigo", !!perigo);
+    a.querySelector(".status").textContent = perigo ? "ALERTA" : "NORMAL";
   }
 
   function registrar(texto) {
@@ -116,11 +144,86 @@
     $("log").prepend(li);
   }
 
-  // O som só pode começar depois de um toque do usuário
-  function tocarSirene() {
+  // Desenha a tela inteira a partir do estado (usado local e ao receber de outro aparelho)
+  function render() {
+    nomes.forEach((nome, i) => {
+      const perigo = atual === i;
+      const c = $("c" + i);
+      c.classList.toggle("perigo", perigo);
+      c.querySelector(".status").textContent = perigo ? "ALERTA" : "NORMAL";
+      valores(i, perigo, perigo && solta);
+    });
+    if (atual !== null) {
+      $("titulo").textContent = solta ? "REDE SOLTA!" : "SOBRECARGA!";
+      $("msg").textContent = solta
+        ? `${nomes[atual]}: o engate soltou. Verificar a rede e trocar o fio.`
+        : `${nomes[atual]}: rede sobrecarregada e água subindo.`;
+      $("alerta").classList.add("ativo");
+      tocarSirene();
+    } else {
+      $("alerta").classList.remove("ativo");
+      pararSirene();
+    }
+  }
+
+  // ===== ENVIO / RECEBIMENTO =====
+  function enviar(log) {
+    const corpo = JSON.stringify({ id: MEU_ID, cargas, atual, solta, log: log || "" });
+    fetch(URL_TOPICO, { method: "POST", body: corpo }).catch(() => {});
+  }
+
+  function aplicarRemoto(d, mostrarLog) {
+    if (!d || !Array.isArray(d.cargas)) return;
+    d.cargas.forEach((v, i) => { cargas[i] = v; });
+    atual = d.atual;
+    solta = !!d.solta;
+    render();
+    if (mostrarLog && d.log) registrar(d.log);
+  }
+
+  function lerMensagem(m) {
+    if (m.event !== "message") return null;
+    try { return JSON.parse(m.message); } catch { return null; }
+  }
+
+  // Estado inicial: pega a última mensagem guardada no tópico
+  fetch(URL_TOPICO + "/json?poll=1&since=all")
+    .then(r => r.text())
+    .then(txt => {
+      const linhas = txt.trim().split("\n").filter(Boolean);
+      for (let k = linhas.length - 1; k >= 0; k--) {
+        const d = lerMensagem(JSON.parse(linhas[k]));
+        if (d) { aplicarRemoto(d, false); break; }
+      }
+    })
+    .catch(() => {});
+
+  // Tempo real
+  const es = new EventSource(URL_TOPICO + "/sse");
+  es.onopen = () => { $("conexao").textContent = "conectado"; $("conexao").className = "on"; };
+  es.onerror = () => { $("conexao").textContent = "sem conexão (tentando de novo)"; $("conexao").className = "off"; };
+  es.onmessage = e => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    const d = lerMensagem(m);
+    if (!d || d.id === MEU_ID) return; // ignora o que eu mesmo enviei
+    aplicarRemoto(d, true);
+  };
+
+  // ===== SOM =====
+  // O navegador só libera o som depois de um toque/clique do usuário
+  function liberarAudio() {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx) return;
     audio = audio || new Ctx();
+    audio.resume();
+    // se um alerta já estava ativo, começa a tocar agora
+    if (atual !== null && !sirene) tocarSirene();
+  }
+  ["click", "touchstart", "keydown"].forEach(ev =>
+    document.addEventListener(ev, liberarAudio, { passive: true }));
+
+  function tocarSirene() {
+    if (sirene || !audio || audio.state === "suspended" && !audio.resume) return;
     audio.resume();
     const osc = audio.createOscillator();
     const ganho = audio.createGain();
@@ -146,32 +249,38 @@
     if (navigator.vibrate) navigator.vibrate(0);
   }
 
-  function disparar(i, solta) {
+  // ===== AÇÕES =====
+  function disparar(i, soltaRede) {
     if (atual !== null) return;
     atual = i;
-    $("c" + i).classList.add("perigo");
-    $("c" + i).querySelector(".status").textContent = "ALERTA";
-    valores(i, true, solta);
-    $("titulo").textContent = solta ? "REDE SOLTA!" : "SOBRECARGA!";
-    $("msg").textContent = solta
-      ? `${nomes[i]}: o engate soltou. Verificar a rede e trocar o fio.`
-      : `${nomes[i]}: rede sobrecarregada e água subindo.`;
-    $("alerta").classList.add("ativo");
-    registrar((solta ? "Rede solta no " : "Sobrecarga no ") + nomes[i]);
-    tocarSirene();
+    solta = !!soltaRede;
+    const texto = (solta ? "Rede solta no " : "Sobrecarga no ") + nomes[i];
+    registrar(texto);
+    render();
+    enviar(texto);
   }
 
   function resolver() {
     if (atual === null) return;
     const i = atual;
     atual = null;
-    pararSirene();
+    solta = false;
     cargas[i] = 0;
-    $("c" + i).classList.remove("perigo");
-    $("c" + i).querySelector(".status").textContent = "NORMAL";
-    valores(i, false);
-    $("alerta").classList.remove("ativo");
-    registrar(`${nomes[i]} resolvido`);
+    const texto = `${nomes[i]} resolvido`;
+    registrar(texto);
+    render();
+    enviar(texto);
+  }
+
+  function somar(i) {
+    if (atual !== null) return;
+    cargas[i] += 0.5;
+    if (cargas[i] >= 5) {
+      disparar(i);
+    } else {
+      render();
+      enviar();
+    }
   }
 
   $("manual").onclick = () => resolver();
@@ -186,32 +295,7 @@
     $("menu").classList.remove("aberto");
   });
 
-  // Adicionar carga: 0,5 kg por toque em cada canal; o alarme toca em 5 kg
-  const cargas = nomes.map(() => 0);
-  $("teste").innerHTML = nomes.map((nome, i) => `
-    <article class="canal" id="a${i}">
-      <div class="topo"><h3>${nome}</h3><span class="status">NORMAL</span></div>
-      <div class="peso">0,0 kg</div>
-      <button onclick="somar(${i})">Adicionar 0,5 kg</button>
-    </article>`).join("");
-
-  function mostrarCarga(i, perigo) {
-    const a = $("a" + i);
-    a.querySelector(".peso").textContent = $("c" + i).querySelector(".carga").textContent.replace(".", ",");
-    a.classList.toggle("perigo", !!perigo);
-    a.querySelector(".status").textContent = perigo ? "ALERTA" : "NORMAL";
-  }
-
-  function somar(i) {
-    if (atual !== null) return;
-    cargas[i] += 0.5;
-    if (cargas[i] >= 5) {
-      disparar(i);
-    } else {
-      $("c" + i).querySelector(".carga").textContent = cargas[i].toFixed(1) + " kg";
-      mostrarCarga(i);
-    }
-  }
+  render();
 </script>
 </body>
 </html>
