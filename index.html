@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Canais Vivos | Monitoramento (simulação)</title>
+<style>
+  :root{--bg:#f4f6f8;--card:#fff;--txt:#1f2933;--muted:#5f6c7b;--linha:#d9dee5;--ok:#1f7a4d;--bad:#b42318;--agua:#8fb4cc;--azul:#1f4e79}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{font-family:system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--txt);background:var(--bg);min-height:100vh;padding:24px 16px 40px}
+  main{max-width:960px;margin:0 auto}
+  h1{font-size:1.4rem;font-weight:600;color:var(--azul)}
+  .sub{color:var(--muted);margin:4px 0 20px;padding-bottom:16px;border-bottom:1px solid var(--linha);font-size:.9rem}
+  .grid{display:grid;gap:14px;grid-template-columns:repeat(auto-fit,minmax(260px,1fr))}
+  .canal{background:var(--card);border:1px solid var(--linha);border-radius:8px;padding:16px}
+  .topo{display:flex;justify-content:space-between;align-items:center;margin-bottom:12px}
+  h3{font-size:1rem;font-weight:600}
+  .status{font-size:.72rem;font-weight:600;color:var(--ok);border:1px solid currentColor;border-radius:4px;padding:3px 8px}
+  .dados{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:14px 0;font-size:.78rem;color:var(--muted)}
+  .dados b{display:block;color:var(--txt);font-size:1.1rem;font-weight:600}
+  .equip{list-style:none;font-size:.82rem;margin-bottom:14px;border-top:1px solid var(--linha)}
+  .equip li{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--linha);color:var(--muted)}
+  .equip span{color:var(--txt);font-weight:600}
+  .solta{margin-top:8px}
+  button{font:inherit;font-size:.92rem;font-weight:600;border:1px solid var(--azul);border-radius:6px;padding:12px;width:100%;cursor:pointer;color:#fff;background:var(--azul)}
+  .simular,.solta{background:#fff;color:var(--azul)}
+  .canal.perigo{border:2px solid var(--bad);padding:15px}
+  .canal.perigo .status{color:#fff;background:var(--bad);border-color:var(--bad)}
+  #alerta{position:fixed;inset:0;display:none;align-items:center;justify-content:center;padding:20px;z-index:10;
+       background:rgba(122,20,12,.88);}
+  #alerta.ativo{display:flex}
+  .caixa{background:#fff;border-top:10px solid var(--bad);border-radius:8px;padding:24px;max-width:380px;width:100%;text-align:center}
+  .caixa h2{font-size:1.6rem;color:var(--bad);margin-bottom:8px}
+  .caixa p{margin-bottom:16px}
+  .caixa button{margin-top:10px}
+  #log{margin-top:24px;list-style:none;font-size:.82rem;color:var(--muted)}
+  #log li{padding:8px 0;border-bottom:1px solid var(--linha)}
+  .abrir{width:auto;padding:8px 14px;margin-bottom:16px;background:#fff;color:var(--azul)}
+  nav{position:fixed;top:0;bottom:0;left:0;width:240px;background:#fff;border-right:1px solid var(--linha);padding:20px 16px;z-index:5;display:none}
+  nav.aberto{display:block}
+  nav button{margin-bottom:10px;text-align:left}
+  nav .item{background:#fff;color:var(--azul)}
+  nav .item.ativa{background:var(--azul);color:#fff}
+  [hidden]{display:none!important}
+  .peso{font-size:2.4rem;font-weight:600;text-align:center;margin-bottom:12px}
+</style>
+</head>
+<body>
+<nav id="menu" aria-label="Menu lateral">
+  <button class="item ativa" data-pagina="inicio">Canais</button>
+  <button class="item" data-pagina="teste">Adicionar carga</button>
+  <button class="item" id="fechar">Fechar menu</button>
+</nav>
+
+<main>
+  <button class="abrir" id="abrir">Menu</button>
+  <h1>Canais Vivos</h1>
+  <p class="sub">Monitoramento de esgoto e redes de resíduos. Protótipo para comunidade rural. Demonstração com dados simulados.</p>
+  <section class="grid" id="inicio"></section>
+  <section class="grid" id="teste" hidden></section>
+  <ul id="log"></ul>
+</main>
+
+<div id="alerta" role="alertdialog" aria-labelledby="titulo">
+  <div class="caixa">
+    <h2 id="titulo">SOBRECARGA!</h2>
+    <p id="msg"></p>
+    <button id="manual">Ameaça resolvida</button>
+  </div>
+</div>
+
+<script>
+  const nomes = ["Canal Norte", "Canal Centro", "Canal Sul"];
+  const $ = id => document.getElementById(id);
+  let atual = null, audio = null, sirene = null;
+
+  $("inicio").innerHTML = nomes.map((nome, i) => `
+    <article class="canal" id="c${i}">
+      <div class="topo"><h3>${nome}</h3><span class="status">NORMAL</span></div>
+      <div class="dados">
+        <div>pH<b class="ph">7.0</b></div>
+        <div>Nível<b class="nivel">42%</b></div>
+        <div>Carga da rede<b class="carga">0.0 kg</b></div>
+        <div>Temperatura<b class="temp">24.0 °C</b></div>
+        <div>Turbidez<b class="turb">35 NTU</b></div>
+        <div>TDS<b class="tds">320 ppm</b></div>
+      </div>
+      <ul class="equip">
+        <li>Engate de soltura<span class="engate">Preso</span></li>
+        <li>Sirene local<span class="sir">Desligada</span></li>
+        <li>LED de aviso<span class="led">Apagado</span></li>
+        <li>Wi-Fi e envio ao app<span>Conectado</span></li>
+        <li>Energia<span>Tomada ou power bank</span></li>
+      </ul>
+      <button class="simular" onclick="disparar(${i})">Simular sobrecarga</button>
+      <button class="solta" onclick="disparar(${i}, true)">Simular rede solta</button>
+    </article>`).join("");
+
+  function valores(i, perigo, solta) {
+    const c = $("c" + i);
+    c.querySelector(".temp").textContent = (23.5 + Math.random()).toFixed(1) + " °C";
+    c.querySelector(".turb").textContent = (perigo ? 180 : Math.round(30 + Math.random() * 10)) + " NTU";
+    c.querySelector(".tds").textContent = (perigo ? 610 : Math.round(300 + Math.random() * 40)) + " ppm";
+    c.querySelector(".engate").textContent = solta ? "Solto" : "Preso";
+    c.querySelector(".sir").textContent = perigo ? "Ligada" : "Desligada";
+    c.querySelector(".led").textContent = perigo ? "Aceso" : "Apagado";
+    c.querySelector(".ph").textContent = (perigo ? 5.4 : 6.8 + Math.random() * 0.4).toFixed(1);
+    c.querySelector(".nivel").textContent = (perigo ? 82 : Math.round(40 + Math.random() * 5)) + "%";
+    c.querySelector(".carga").textContent = (solta ? 0 : perigo ? Math.max(cargas[i], 2.4) : cargas[i]).toFixed(1) + " kg";
+    mostrarCarga(i, perigo);
+  }
+
+  function registrar(texto) {
+    const li = document.createElement("li");
+    li.textContent = new Date().toLocaleTimeString("pt-BR") + " · " + texto;
+    $("log").prepend(li);
+  }
+
+  // O som só pode começar depois de um toque do usuário
+  function tocarSirene() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    audio = audio || new Ctx();
+    audio.resume();
+    const osc = audio.createOscillator();
+    const ganho = audio.createGain();
+    osc.type = "square";
+    ganho.gain.value = 0.9;
+    osc.connect(ganho).connect(audio.destination);
+    let alto = false;
+    const alternar = () => {
+      alto = !alto;
+      osc.frequency.value = alto ? 1200 : 750;
+      if (navigator.vibrate) navigator.vibrate(300);
+    };
+    alternar();
+    osc.start();
+    sirene = { osc, intervalo: setInterval(alternar, 400) };
+  }
+
+  function pararSirene() {
+    if (!sirene) return;
+    clearInterval(sirene.intervalo);
+    sirene.osc.stop();
+    sirene = null;
+    if (navigator.vibrate) navigator.vibrate(0);
+  }
+
+  function disparar(i, solta) {
+    if (atual !== null) return;
+    atual = i;
+    $("c" + i).classList.add("perigo");
+    $("c" + i).querySelector(".status").textContent = "ALERTA";
+    valores(i, true, solta);
+    $("titulo").textContent = solta ? "REDE SOLTA!" : "SOBRECARGA!";
+    $("msg").textContent = solta
+      ? `${nomes[i]}: o engate soltou. Verificar a rede e trocar o fio.`
+      : `${nomes[i]}: rede sobrecarregada e água subindo.`;
+    $("alerta").classList.add("ativo");
+    registrar((solta ? "Rede solta no " : "Sobrecarga no ") + nomes[i]);
+    tocarSirene();
+  }
+
+  function resolver() {
+    if (atual === null) return;
+    const i = atual;
+    atual = null;
+    pararSirene();
+    cargas[i] = 0;
+    $("c" + i).classList.remove("perigo");
+    $("c" + i).querySelector(".status").textContent = "NORMAL";
+    valores(i, false);
+    $("alerta").classList.remove("ativo");
+    registrar(`${nomes[i]} resolvido`);
+  }
+
+  $("manual").onclick = () => resolver();
+
+  // Menu lateral
+  $("abrir").onclick = () => $("menu").classList.add("aberto");
+  $("fechar").onclick = () => $("menu").classList.remove("aberto");
+  document.querySelectorAll("[data-pagina]").forEach(b => b.onclick = () => {
+    $("inicio").hidden = b.dataset.pagina !== "inicio";
+    $("teste").hidden = b.dataset.pagina !== "teste";
+    document.querySelectorAll("[data-pagina]").forEach(o => o.classList.toggle("ativa", o === b));
+    $("menu").classList.remove("aberto");
+  });
+
+  // Adicionar carga: 0,5 kg por toque em cada canal; o alarme toca em 5 kg
+  const cargas = nomes.map(() => 0);
+  $("teste").innerHTML = nomes.map((nome, i) => `
+    <article class="canal" id="a${i}">
+      <div class="topo"><h3>${nome}</h3><span class="status">NORMAL</span></div>
+      <div class="peso">0,0 kg</div>
+      <button onclick="somar(${i})">Adicionar 0,5 kg</button>
+    </article>`).join("");
+
+  function mostrarCarga(i, perigo) {
+    const a = $("a" + i);
+    a.querySelector(".peso").textContent = $("c" + i).querySelector(".carga").textContent.replace(".", ",");
+    a.classList.toggle("perigo", !!perigo);
+    a.querySelector(".status").textContent = perigo ? "ALERTA" : "NORMAL";
+  }
+
+  function somar(i) {
+    if (atual !== null) return;
+    cargas[i] += 0.5;
+    if (cargas[i] >= 5) {
+      disparar(i);
+    } else {
+      $("c" + i).querySelector(".carga").textContent = cargas[i].toFixed(1) + " kg";
+      mostrarCarga(i);
+    }
+  }
+</script>
+</body>
+</html>
